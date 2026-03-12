@@ -1,0 +1,115 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+    --color-acento: #C8102E;
+    --color-primario: #333F48;
+    --color-secundario: #f3f4f6;
+    --color-texto-principal: #1f2937;
+    --color-bordes: #e5e7eb;
+
+    --sidebar-expanded-width: 16rem;
+    /* Ancho reducido para estado colapsado (56px) */
+    --sidebar-collapsed-width: 3.5rem;
+    /* El ancho del wrapper del ícono debe coincidir con el ancho de la barra */
+    --sidebar-icon-column-width: 3.5rem;
+}
+
+body {
+    font-family: 'Inter', sans-serif;
+    color: var(--color-texto-principal);
+}
+
+/* Custom Scrollbar */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
+}
+
+/* Sidebar Utilities */
+.sidebar-text {
+    margin-left: 1rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    white-space: nowrap;
+    opacity: 1;
+    transition: opacity 0.3s ease-in-out;
+}
+
+.sidebar-icon-wrapper {
+    width: var(--sidebar-icon-column-width);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+aside {
+    transition: width 0.3s ease-in-out;
+    width: var(--sidebar-expanded-width);
+    overflow-x: hidden;
+}
+
+aside.collapsed {
+    width: var(--sidebar-collapsed-width);
+}
+
+aside.collapsed .sidebar-text {
+    opacity: 0;
+    width: 0;
+    overflow: hidden;
+    margin-left: 0;
+}
+
+/* Tab Button Utilities */
+.tab-button {
+    padding: 0.5rem 1rem;
+    font-weight: 600;
+    color: #4b5563;
+    border-bottom: 2px solid transparent;
+    transition: all 0.2s;
+}
+
+.tab-button:hover {
+    color: var(--color-acento);
+}
+
+.tab-button.active {
+    color: var(--color-acento);
+    border-bottom-color: var(--color-acento);
+}
+
+/* Sticky Column Utility */
+.sticky-col-right {
+    position: sticky;
+    right: 0;
+    z-index: 10;
+    box-shadow: -2px 0 5px rgba(0, 0, 0, 0.05);
+}
+
+/* thead .sticky-col-right { background-color: #f9fafb; z-index: 20; } */
+thead .sticky-col-right {
+    z-index: 20;
+}
+
+tbody .sticky-col-right {
+    background-color: white;
+}
+
+tbody tr:hover .sticky-col-right {
+    background-color: #f9fafb;
+}

@@ -1,0 +1,1638 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EDC - Estado de Contrato</title>
+    <link rel="icon" href="https://iili.io/KMe3A92.png" type="image/png">
+
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        accent: 'var(--color-acento)',
+                        primary: 'var(--color-primario)',
+                        secondary: 'var(--color-secundario)',
+                        dark: 'var(--color-texto-principal)',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        :root {
+            --color-acento: #C8102E; 
+            --color-primario: #333F48;
+            --color-secundario: #f3f4f6;
+            --color-texto-principal: #1f2937;
+            --color-bordes: #e5e7eb;
+        }
+
+        body { font-family: 'Inter', sans-serif; color: var(--color-texto-principal); }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f5f9; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+        :root {
+            --sidebar-expanded-width: 16rem;
+            /* Ancho reducido para estado colapsado (56px) */
+            --sidebar-collapsed-width: 3.5rem; 
+            /* El ancho del wrapper del ícono debe coincidir con el ancho de la barra */
+            --sidebar-icon-column-width: 3.5rem; 
+        }
+
+        .sidebar-text {
+            margin-left: 1rem; font-size: 0.875rem; font-weight: 500; white-space: nowrap;
+            opacity: 1; transition: opacity 0.3s ease-in-out;
+        }
+        .sidebar-icon-wrapper {
+            width: var(--sidebar-icon-column-width);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        
+        /* Se agrega overflow-x: hidden para evitar scroll horizontal y asegurar centrado */
+        aside { 
+            transition: width 0.3s ease-in-out; 
+            width: var(--sidebar-expanded-width); 
+            overflow-x: hidden; 
+        }
+        aside.collapsed { width: var(--sidebar-collapsed-width); }
+        aside.collapsed .sidebar-text { opacity: 0; width: 0; overflow: hidden; margin-left: 0; }
+
+        .tab-button {
+            padding: 0.5rem 1rem; font-weight: 600; color: #4b5563;
+            border-bottom: 2px solid transparent; transition: all 0.2s;
+        }
+        .tab-button:hover { color: var(--color-acento); }
+        .tab-button.active { color: var(--color-acento); border-bottom-color: var(--color-acento); }
+
+        .sticky-col-right {
+            position: sticky; right: 0; z-index: 10;
+            box-shadow: -2px 0 5px rgba(0,0,0,0.05); 
+        }
+        thead .sticky-col-right { background-color: #f9fafb; z-index: 20; } 
+        tbody .sticky-col-right { background-color: white; }
+        tbody tr:hover .sticky-col-right { background-color: #f9fafb; }
+    </style>
+</head>
+
+<body class="bg-gray-100 h-screen overflow-hidden text-gray-800">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useCallback, useMemo, useRef } = React;
+
+        // ==========================================
+        // 1. UTILITIES & HOOKS
+        // ==========================================
+
+        function useLocalStorage(key, initialValue) {
+            const [storedValue, setStoredValue] = useState(() => {
+                if (typeof window === "undefined") return initialValue;
+                try {
+                    const item = window.localStorage.getItem(key);
+                    return item ? JSON.parse(item) : initialValue;
+                } catch (error) {
+                    console.error("Error reading localStorage:", error);
+                    return initialValue;
+                }
+            });
+
+            const setValue = useCallback((value) => {
+                try {
+                    setStoredValue((prev) => {
+                        const valueToStore = value instanceof Function ? value(prev) : value;
+                        if (typeof window !== "undefined") {
+                            window.localStorage.setItem(key, JSON.stringify(valueToStore));
+                        }
+                        return valueToStore;
+                    });
+                } catch (error) {
+                    console.error("Error saving to localStorage:", error);
+                }
+            }, [key]);
+
+            return [storedValue, setValue];
+        }
+
+        const Icon = ({ children, size = 24, className = "", ...props }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} {...props}>
+                {children}
+            </svg>
+        );
+
+        const Icons = {
+            Menu: (p) => <Icon {...p}><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></Icon>,
+            Home: (p) => <Icon {...p}><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></Icon>,
+            Settings: (p) => <Icon {...p}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></Icon>,
+            FileText: (p) => <Icon {...p}><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></Icon>,
+            Dollar: (p) => <Icon {...p}><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></Icon>,
+            Plus: (p) => <Icon {...p}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></Icon>,
+            Download: (p) => <Icon {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></Icon>,
+            Save: (p) => <Icon {...p}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></Icon>,
+            MoreVertical: (p) => <Icon {...p}><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></Icon>,
+            Trash: (p) => <Icon {...p}><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></Icon>,
+            Database: (p) => <Icon {...p}><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></Icon>,
+            Upload: (p) => <Icon {...p}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></Icon>,
+            ChevronLeft: (p) => <Icon {...p}><polyline points="15 18 9 12 15 6"/></Icon>,
+            ChevronRight: (p) => <Icon {...p}><polyline points="9 18 15 12 9 6"/></Icon>,
+            Eye: (p) => <Icon {...p}><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></Icon>,
+            X: (p) => <Icon {...p}><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></Icon>,
+            Alert: (p) => <Icon {...p}><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></Icon>,
+            Apps: (p) => <Icon {...p}><rect x="3" y="3" width="4" height="4"/><rect x="10" y="3" width="4" height="4"/><rect x="17" y="3" width="4" height="4"/><rect x="3" y="10" width="4" height="4"/><rect x="10" y="10" width="4" height="4"/><rect x="17" y="10" width="4" height="4"/><rect x="3" y="17" width="4" height="4"/><rect x="10" y="17" width="4" height="4"/><rect x="17" y="17" width="4" height="4"/></Icon>,
+            Filter: (p) => <Icon {...p}><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></Icon>,
+            ChevronDown: (p) => <Icon {...p}><polyline points="6 9 12 15 18 9"/></Icon>
+        };
+
+        // ==========================================
+        // 2. COMPONENTES UI (Interfaz de Usuario)
+        // ==========================================
+
+        const AppsPopup = ({ isOpen, onClose, apps = [] }) => {
+            const popupRef = useRef(null);
+
+            useEffect(() => {
+                if (!isOpen) return;
+
+                const handleClickOutside = (e) => {
+                    if (popupRef.current && !popupRef.current.contains(e.target) && !e.target.closest('#apps-menu-button')) {
+                        onClose();
+                    }
+                };
+                
+                document.addEventListener("mousedown", handleClickOutside);
+                return () => document.removeEventListener("mousedown", handleClickOutside);
+            }, [isOpen, onClose]);
+
+            if (!isOpen) return null;
+
+            const maxPos = Math.max(12, ...apps.map(a => a.position || 0));
+            const slots = Array.from({ length: maxPos }, (_, i) => i + 1);
+
+            return (
+                <div ref={popupRef} className="absolute top-7 mt-1 right-4 w-80 bg-white rounded-lg shadow-xl ring-1 ring-black ring-opacity-5 z-50 p-4 max-h-96 overflow-y-auto">
+                    <div className="grid grid-cols-3 gap-4">
+                        {slots.map(pos => {
+                            const app = apps.find(a => a.position === pos);
+                            return (
+                                <div key={pos} className="flex flex-col items-center justify-center p-2 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer h-24">
+                                    {app ? (
+                                        <a href={app.url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center w-full h-full justify-center">
+                                            <img src={app.icon} alt={app.name} className="w-10 h-10 object-contain mb-2" onError={(e) => {e.target.src='https://via.placeholder.com/40'}} />
+                                            <span className="text-xs text-center text-gray-700 font-medium leading-tight line-clamp-2">{app.name}</span>
+                                        </a>
+                                    ) : (
+                                        <div className="w-full h-full"></div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                </div>
+            );
+        };
+
+        const ActionMenu = ({ onDelete, onView, isOpen, onToggle, onClose }) => {
+            const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
+            const buttonRef = useRef(null);
+            const menuRef = useRef(null); 
+
+            useEffect(() => {
+                if (isOpen && buttonRef.current) {
+                    const rect = buttonRef.current.getBoundingClientRect();
+                    const scrollTop = window.scrollY || document.documentElement.scrollTop;
+                    const scrollLeft = window.scrollX || document.documentElement.scrollLeft;
+                    
+                    const spaceBelow = window.innerHeight - rect.bottom;
+                    const menuHeight = 90;
+                    const openUpwards = spaceBelow < menuHeight;
+
+                    setMenuPos({
+                        top: openUpwards ? rect.top + scrollTop - ((onView && onDelete) ? 80 : 45) : rect.bottom + scrollTop + 5,
+                        left: rect.right + scrollLeft - 130 
+                    });
+                }
+            }, [isOpen, onView, onDelete]);
+
+            const handleToggle = (e) => {
+                e.stopPropagation();
+                onToggle();
+            };
+
+            useEffect(() => {
+                const handleClickOutside = (event) => {
+                    if (
+                        isOpen && 
+                        buttonRef.current && !buttonRef.current.contains(event.target) &&
+                        menuRef.current && !menuRef.current.contains(event.target)
+                    ) {
+                        onClose();
+                    }
+                };
+                
+                if (isOpen) {
+                    document.addEventListener("mousedown", handleClickOutside);
+                    window.addEventListener('scroll', onClose, true);
+                }
+                return () => {
+                    document.removeEventListener("mousedown", handleClickOutside);
+                    window.removeEventListener('scroll', onClose, true);
+                };
+            }, [isOpen, onClose]);
+
+            return (
+                <>
+                    <button ref={buttonRef} onClick={handleToggle} className={`p-1 rounded-full transition-colors ${isOpen ? 'bg-gray-100 text-gray-700' : 'hover:bg-gray-100 text-gray-500'}`}>
+                        <Icons.MoreVertical size={20} />
+                    </button>
+                    {isOpen && ReactDOM.createPortal(
+                        <div 
+                            ref={menuRef}
+                            className="fixed bg-white rounded-md shadow-lg ring-1 ring-black ring-opacity-5 z-[9999] w-32 overflow-hidden"
+                            style={{ top: menuPos.top, left: menuPos.left }}
+                            onClick={(e) => e.stopPropagation()}
+                        >
+                            <div className="py-1">
+                                {onView && (
+                                    <button onClick={() => { onView(); onClose(); }} className="flex items-center w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-100">
+                                        <Icons.Eye size={16} className="mr-2" /> Visualizar
+                                    </button>
+                                )}
+                                {onDelete && (
+                                    <button onClick={() => { onDelete(); onClose(); }} className="flex items-center w-full px-4 py-2 text-sm text-accent hover:bg-gray-100">
+                                        <Icons.Trash size={16} className="mr-2" /> Eliminar
+                                    </button>
+                                )}
+                            </div>
+                        </div>, document.body
+                    )}
+                </>
+            );
+        };
+
+        const UserPopup = ({ isOpen, onClose, user, allUsers, onSwitchUser }) => {
+            const popupRef = useRef(null);
+            
+            const uniqueUsersList = useMemo(() => {
+                if (!allUsers) return [];
+                const map = new Map();
+                allUsers.forEach(u => {
+                    if (!map.has(u.CORREO)) {
+                        map.set(u.CORREO, u);
+                    }
+                });
+                return Array.from(map.values());
+            }, [allUsers]);
+
+            useEffect(() => {
+                if (!isOpen) return;
+
+                const handleClickOutside = (e) => {
+                    if (popupRef.current && !popupRef.current.contains(e.target) && !e.target.closest('#user-menu-button')) {
+                        onClose();
+                    }
+                };
+                document.addEventListener("mousedown", handleClickOutside);
+                return () => document.removeEventListener("mousedown", handleClickOutside);
+            }, [isOpen, onClose]);
+
+            if (!isOpen) return null;
+            
+            return (
+                <div ref={popupRef} className="absolute top-8 right-4 mt-1 w-80 bg-white rounded-md shadow-lg ring-1 ring-black ring-opacity-5 z-50">
+                    <div className="p-4">
+                        <div className="flex items-center mb-4 pb-4 border-b border-gray-200">
+                            <div className="flex items-center justify-center h-12 w-12 rounded-full bg-accent text-white text-2xl font-bold flex-shrink-0">
+                                {user.name ? user.name.charAt(0) : "U"}
+                            </div>
+                            <div className="ml-3 overflow-hidden">
+                                <p className="text-sm font-semibold text-gray-900 truncate">{user.name || "Usuario"}</p>
+                                <p className="text-xs text-gray-500 truncate">{user.email || ""}</p>
+                            </div>
+                        </div>
+                        
+                        <div className="mb-4">
+                            <label className="block text-xs font-semibold text-gray-500 uppercase mb-1">Cambiar Usuario (Test)</label>
+                            <select 
+                                className="block w-full pl-2 pr-8 py-1.5 text-xs border-gray-300 focus:outline-none focus:ring-accent focus:border-accent rounded-md border"
+                                value={user.email}
+                                onChange={(e) => onSwitchUser(e.target.value)}
+                            >
+                                {uniqueUsersList.map(u => (
+                                    <option key={u.CORREO} value={u.CORREO}>{u.NOMBRE} ({u["ROL EDC"]})</option>
+                                ))}
+                            </select>
+                        </div>
+
+                        <div className="space-y-3">
+                            <div><p className="text-xs text-gray-500">Rol Sistema</p><p className="text-sm font-medium text-gray-800">{user.role}</p></div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Sidebar = ({ isCollapsed, toggleSidebar, onMouseEnter, onMouseLeave, activeView, setActiveView }) => {
+            const getLinkClasses = (viewName) => `flex items-center h-12 rounded-md hover:bg-black/20 hover:text-white transition-colors mb-1 cursor-pointer ${activeView === viewName ? 'bg-black/25 text-white' : ''}`;
+            
+            return (
+                <aside className={`bg-accent text-white flex flex-col flex-shrink-0 ${isCollapsed ? 'collapsed' : ''}`} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+                    <div className="flex items-center h-16 flex-shrink-0 overflow-hidden">
+                        {/* Wrapper del botón Hamburguesa ajustado a w-14 (56px) para coincidir con el CSS */}
+                        <div className="w-14 flex-shrink-0 flex justify-center items-center">
+                            <button
+                                onClick={toggleSidebar}
+                                className="p-2 rounded-md hover:bg-black/20 focus:outline-none text-white transition-colors"
+                            >
+                                <Icons.Menu size={24} />
+                            </button>
+                        </div>
+                        <span className={`text-lg font-bold whitespace-nowrap transition-all duration-300 origin-left ${isCollapsed ? 'opacity-0 w-0 scale-95' : 'opacity-100 w-auto scale-100'}`}>
+                            Estado de Contrato
+                        </span>
+                    </div>
+
+                    {/* MODIFICACIÓN: (Punto 1)
+                        Se añade lógica condicional en la clase del <nav>.
+                        Si isCollapsed es true, se usa 'px-0'.
+                        Esto permite que los ítems del menú (que tienen ancho fijo en el ícono de 56px)
+                        se alineen perfectamente con el ancho de la barra colapsada (también 56px),
+                        logrando el centrado visual deseado.
+                    */}
+                    <nav className={`flex-1 mt-4 overflow-y-auto overflow-x-hidden ${isCollapsed ? 'px-0' : 'px-0'}`}>
+                        <div onClick={() => setActiveView('inicio')} className={getLinkClasses('inicio')}>
+                            <span className="sidebar-icon-wrapper">
+                                <Icons.Home size={24} />
+                            </span>
+                            <span className="sidebar-text">Inicio</span>
+                        </div>
+                        <div onClick={() => setActiveView('estructura')} className={getLinkClasses('estructura')}>
+                            <span className="sidebar-icon-wrapper">
+                                <Icons.FileText size={24} />
+                            </span>
+                            <span className="sidebar-text">Estructura P&C</span>
+                        </div>
+                        <div onClick={() => setActiveView('ingresos')} className={getLinkClasses('ingresos')}>
+                            <span className="sidebar-icon-wrapper">
+                                <Icons.Dollar size={24} />
+                            </span>
+                            <span className="sidebar-text">Ingresos</span>
+                        </div>
+                    </nav>
+                    
+                    {/* CONTENEDOR LOGO */}
+                    <div className={`flex justify-center items-center transition-all ${isCollapsed ? 'py-4 w-full' : 'p-4'}`}>
+                        {isCollapsed ? (
+                            <img
+                                src="https://iili.io/KMe3A92.png"
+                                alt="Logo SK"
+                                className="h-8 w-8 object-contain"
+                            />
+                        ) : (
+                            <img
+                                src="https://iili.io/fosWXt4.png"
+                                alt="Empresas SK"
+                                className="h-10 object-contain"
+                            />
+                        )}
+                    </div>
+                </aside>
+            );
+        };
+
+        const Header = ({ user, isUserPopupOpen, setUserPopupOpen, setActiveView, projects, selectedProjectPEP, onProjectChange, apps, allUsers, onSwitchUser, canSeeAllProjects }) => {
+            const [isAppsOpen, setIsAppsOpen] = useState(false);
+
+            return (
+                <header className="bg-primary shadow-sm h-16 flex justify-between items-center px-6 flex-shrink-0 z-40 border-b border-gray-700">
+                    <div className="flex items-center gap-x-4">
+                        <h1 className="text-xl font-bold text-white">EDC</h1>
+                        <select
+                            value={selectedProjectPEP}
+                            onChange={(e) => onProjectChange(e.target.value)}
+                            className="bg-gray-800 border border-gray-600 text-white text-sm rounded-lg focus:ring-accent focus:border-accent block p-2 w-96"
+                        >
+                            <option value="">Seleccionar Proyecto...</option>
+                            {canSeeAllProjects && <option value="TODOS">TODOS LOS PROYECTOS</option>}
+                            
+                            {projects && projects.map((project, index) => (
+                                <option key={index} value={project.pep}>{project.pep} - {project.nombre}</option>
+                            ))}
+                        </select>
+                    </div>
+
+                    <div className="flex items-center space-x-2">
+                        <button
+                            onClick={() => setActiveView('configuracion')}
+                            className="p-2 text-white rounded-full hover:bg-gray-800/60 transition-colors"
+                            title="Configuración"
+                        >
+                            <Icons.Settings size={20} />
+                        </button>
+                        
+                        <div className="relative">
+                            <button 
+                                id="apps-menu-button"
+                                onClick={() => setIsAppsOpen(!isAppsOpen)} 
+                                className={`p-2 rounded-full transition-colors text-white ${isAppsOpen ? 'bg-gray-800' : 'hover:bg-gray-800/60'}`}
+                                title="Aplicaciones"
+                            >
+                                <Icons.Apps size={20} />
+                            </button>
+                            <AppsPopup isOpen={isAppsOpen} onClose={() => setIsAppsOpen(false)} apps={apps} />
+                        </div>
+
+                        <div className="flex items-center gap-2 relative">
+                            <button
+                                id="user-menu-button"
+                                onClick={() => setUserPopupOpen(prev => !prev)}
+                                className="h-10 w-10 rounded-full bg-accent flex items-center justify-center text-white font-bold shadow-md hover:bg-accent/90 transition-colors focus:outline-none"
+                            >
+                                {user.name ? user.name.charAt(0) : "U"}
+                            </button>
+                            <UserPopup 
+                                isOpen={isUserPopupOpen} 
+                                onClose={() => setUserPopupOpen(false)} 
+                                user={user} 
+                                allUsers={allUsers}
+                                onSwitchUser={onSwitchUser}
+                            />
+                        </div>
+                    </div>
+                </header>
+            );
+        };
+
+        // ==========================================
+        // 3. VISTAS PRINCIPALES
+        // ==========================================
+        
+        const InicioView = () => <div className="p-6"><h2 className="text-2xl font-bold">Inicio</h2><p>Bienvenido al Sistema de Estado de Contrato (EDC).</p></div>;
+        const PlaceholderView = ({title}) => <div className="p-6"><h3>{title}</h3></div>;
+
+        const CuentasDetailModal = ({ isOpen, onClose, data }) => {
+            if (!isOpen || !data) return null;
+
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4" onClick={onClose}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                        <div className="p-6 border-b border-gray-200 flex justify-between items-start">
+                            <div>
+                                <h3 className="text-lg font-bold text-gray-900">Detalle de Cuenta EDC</h3>
+                                <p className="text-sm text-gray-500">{data["CODIGO CUENTA"]} - {data.CUENTA}</p>
+                            </div>
+                            <button onClick={onClose} className="text-gray-400 hover:text-gray-500"><Icons.X size={24} /></button>
+                        </div>
+                        <div className="p-6 overflow-y-auto">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                                {Object.entries(data).map(([key, value]) => (
+                                    <div key={key} className="bg-gray-50 p-3 rounded border border-gray-200">
+                                        <span className="block text-xs font-semibold text-gray-500 uppercase mb-1">{key}</span>
+                                        <span className="block text-gray-900">{value !== null && value !== undefined ? value.toString() : '-'}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const CuentasEDCView = ({ cuentas }) => {
+            const [currentPage, setCurrentPage] = useState(1);
+            const [selectedCuenta, setSelectedCuenta] = useState(null);
+            const [activeMenuIndex, setActiveMenuIndex] = useState(null);
+            const itemsPerPage = 8;
+
+            const totalPages = Math.ceil(cuentas.length / itemsPerPage);
+            const currentCuentas = useMemo(() => {
+                const indexOfLastItem = currentPage * itemsPerPage;
+                const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+                return cuentas.slice(indexOfFirstItem, indexOfLastItem);
+            }, [cuentas, currentPage]);
+
+            useEffect(() => {
+                if (currentPage > totalPages && totalPages > 0) setCurrentPage(totalPages);
+                else if (currentPage === 0 && totalPages > 0) setCurrentPage(1);
+                setActiveMenuIndex(null);
+            }, [cuentas.length, totalPages, currentPage]);
+
+            useEffect(() => {
+                setCurrentPage(1);
+            }, [cuentas.length]);
+
+            return (
+                <div className="p-6">
+                    {cuentas.length === 0 ? (
+                        <div className="text-gray-500 text-center mt-10">No se encontraron cuentas con los filtros seleccionados.</div>
+                    ) : (
+                        <div className="bg-white rounded-lg shadow flex flex-col h-full overflow-hidden">
+                            <div className="overflow-x-auto">
+                                <table className="min-w-full divide-y divide-gray-200 text-sm">
+                                    <thead className="bg-gray-50">
+                                        <tr>
+                                            <th className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">FAMILIA</th>
+                                            <th className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">SUBFAMILIA</th>
+                                            <th className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">GRUPO</th>
+                                            <th className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">CODIGO CUENTA</th>
+                                            <th className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">CUENTA</th>
+                                            <th className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">ANEXO</th>
+                                            <th className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">DESCRIPCION ANEXO</th>
+                                            <th className="px-6 py-3 text-right font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap sticky-col-right"></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="bg-white divide-y divide-gray-200">
+                                        {currentCuentas.map((item, idx) => (
+                                            <tr key={idx} className="hover:bg-gray-50 transition-colors">
+                                                <td className="px-6 py-4 whitespace-nowrap text-gray-900">{item.FAMILIA}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-gray-500">{item.SUBFAMILIA}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-gray-500">{item.GRUPO}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-gray-500">{item["CODIGO CUENTA"]}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-gray-500 font-medium">{item.CUENTA}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-gray-500">{item.ANEXO}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-gray-500">{item["DESCRIPCION ANEXO"]}</td>
+                                                <td className="px-6 py-4 whitespace-nowrap text-right sticky-col-right">
+                                                    <ActionMenu 
+                                                        onView={() => setSelectedCuenta(item)} 
+                                                        isOpen={activeMenuIndex === idx}
+                                                        onToggle={() => setActiveMenuIndex(activeMenuIndex === idx ? null : idx)}
+                                                        onClose={() => setActiveMenuIndex(null)}
+                                                    />
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6">
+                                <div className="flex-1 flex justify-between items-center">
+                                    <p className="text-sm text-gray-700">Página <span className="font-medium">{currentPage}</span> de <span className="font-medium">{totalPages || 1}</span></p>
+                                    <div className="flex space-x-2">
+                                        <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronLeft size={16} /></button>
+                                        <button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronRight size={16} /></button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    <CuentasDetailModal isOpen={!!selectedCuenta} onClose={() => setSelectedCuenta(null)} data={selectedCuenta} />
+                </div>
+            );
+        };
+
+        const EstructuraPyCView = ({ cuentas }) => {
+            const [activeTab, setActiveTab] = useState('itemizado');
+            const [activeSubTab, setActiveSubTab] = useState('itemizado');
+            
+            const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+            const [activeFilters, setActiveFilters] = useState({});
+
+            const handleTabChange = useCallback((tab) => {
+                setActiveTab(tab);
+                if(tab === 'itemizado') setActiveSubTab('itemizado');
+                else if(tab === 'activity_id') setActiveSubTab('activity_id');
+                else setActiveSubTab('');
+            }, []);
+
+            const filteredCuentas = useMemo(() => {
+                if (activeTab !== 'cuentas_edc') return cuentas;
+                return cuentas.filter(item => {
+                    return Object.entries(activeFilters).every(([key, value]) => {
+                        if (!value || (Array.isArray(value) && value.length === 0)) return true;
+                        
+                        if (Array.isArray(value)) {
+                            return value.some(val => String(item[key]) === String(val));
+                        }
+                        return String(item[key]) === String(value);
+                    });
+                });
+            }, [cuentas, activeFilters, activeTab]);
+
+            const handleApplyFilters = (newFilters) => setActiveFilters(newFilters);
+            
+            const handleRemoveFilter = (key, valueToRemove) => {
+                const currentFilters = { ...activeFilters };
+                const currentValue = currentFilters[key];
+
+                if (Array.isArray(currentValue)) {
+                    const newValue = currentValue.filter(v => v !== valueToRemove);
+                    if (newValue.length === 0) {
+                        delete currentFilters[key];
+                    } else {
+                        currentFilters[key] = newValue;
+                    }
+                } else {
+                    delete currentFilters[key];
+                }
+                
+                setActiveFilters(currentFilters);
+            };
+
+            const handleClearFilters = () => setActiveFilters({});
+
+            const getColumns = () => {
+                if (cuentas.length > 0) return Object.keys(cuentas[0]);
+                return [];
+            };
+
+            const renderContent = useMemo(() => {
+                if (activeTab === 'itemizado') return <PlaceholderView title={`Itemizado - ${activeSubTab}`} />;
+                if (activeTab === 'awp') return <PlaceholderView title="AWP" />;
+                if (activeTab === 'cuentas_edc') return <CuentasEDCView cuentas={filteredCuentas} />;
+                if (activeTab === 'activity_id') return <PlaceholderView title={`Activity ID - ${activeSubTab}`} />;
+                return null;
+            }, [activeTab, activeSubTab, cuentas, filteredCuentas]);
+
+            const showFilterAction = activeTab === 'cuentas_edc';
+
+            return (
+                <div className="flex flex-col h-full">
+                    <div className="bg-white border-b border-gray-200 flex items-center px-6 h-12 shrink-0">
+                        <h2 className="text-lg font-bold text-gray-800 mr-8">ESTRUCTURA P&C</h2>
+                        <div className="flex space-x-4 h-full">
+                            {[
+                                { id: 'itemizado', label: 'Itemizado' },
+                                { id: 'awp', label: 'AWP' },
+                                { id: 'activity_id', label: 'Activity ID' },
+                                { id: 'cuentas_edc', label: 'Cuentas EDC' }
+                            ].map(tab => (
+                                <button key={tab.id} onClick={() => handleTabChange(tab.id)} className={`tab-button ${activeTab === tab.id ? 'active' : ''}`}>{tab.label}</button>
+                            ))}
+                        </div>
+                    </div>
+                    <div className="bg-gray-100 border-b border-gray-300 flex items-center px-6 h-10 shrink-0 justify-between">
+                        <div className="flex space-x-6 h-full items-center">
+                            {activeTab === 'itemizado' && [
+                                { id: 'itemizado', label: 'Itemizado' },
+                                { id: 'precio_unitario', label: 'Precio Unitario' },
+                                { id: 'recursos', label: 'Recursos' },
+                                { id: 'apertura', label: 'Apertura' }
+                            ].map(sub => (
+                                <button key={sub.id} onClick={() => setActiveSubTab(sub.id)} className={`text-sm font-medium h-full border-b-2 transition-colors ${activeSubTab === sub.id ? 'border-accent text-accent' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>{sub.label}</button>
+                            ))}
+                            {activeTab === 'activity_id' && [
+                                { id: 'activity_id', label: 'Activity ID' },
+                                { id: 'matriz_conversion', label: 'Matriz Conversión' }
+                            ].map(sub => (
+                                <button key={sub.id} onClick={() => setActiveSubTab(sub.id)} className={`text-sm font-medium h-full border-b-2 transition-colors ${activeSubTab === sub.id ? 'border-accent text-accent' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>{sub.label}</button>
+                            ))}
+                        </div>
+
+                        <div className="flex items-center space-x-2">
+                            {showFilterAction && (
+                                <button 
+                                    onClick={() => setIsFilterModalOpen(true)}
+                                    className="p-2 bg-accent text-white rounded-full shadow-md hover:bg-accent/90 transition-colors focus:outline-none"
+                                    title="Filtrar"
+                                >
+                                    <Icons.Filter size={16} />
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                    
+                    {showFilterAction && Object.keys(activeFilters).length > 0 && (
+                        <div className="px-6 pt-4 pb-0 bg-gray-50">
+                             <FilterChips filters={activeFilters} onRemoveFilter={handleRemoveFilter} onClearAll={handleClearFilters} />
+                        </div>
+                    )}
+
+                    <div className="flex-1 overflow-auto bg-gray-50">{renderContent}</div>
+
+                    <FilterPopup 
+                        isOpen={isFilterModalOpen} 
+                        onClose={() => setIsFilterModalOpen(false)}
+                        columns={getColumns()}
+                        data={cuentas}
+                        onApply={handleApplyFilters}
+                        initialFilters={activeFilters}
+                    />
+                </div>
+            );
+        };
+
+        const IngresosView = () => {
+            const [activeTab, setActiveTab] = useState('gestor');
+            const [activeSubTab, setActiveSubTab] = useState('gestor');
+
+            const handleTabChange = (tab) => {
+                setActiveTab(tab);
+                if(tab === 'gestor') setActiveSubTab('gestor');
+            };
+
+            const renderContent = () => {
+                if (activeTab === 'gestor') {
+                    if (activeSubTab === 'gestor') return <PlaceholderView title="Gestor de Ingresos" />;
+                    if (activeSubTab === 'registros') return <PlaceholderView title="Registros" />;
+                    if (activeSubTab === 'correspondencia') return <PlaceholderView title="Correspondencia" />;
+                    if (activeSubTab === 'occmdc') return <PlaceholderView title="OCC / MDC" />;
+                }
+                if (activeTab === 'estado_pago') return <PlaceholderView title="Estado de Pago" />;
+                if (activeTab === 'control_avance') return <PlaceholderView title="Control de Avance" />;
+                return null;
+            };
+
+            const renderActionButtons = () => {
+                if (activeTab === 'gestor') {
+                    if (activeSubTab === 'registros') return <button className="p-1.5 bg-accent text-white rounded-full hover:bg-accent/90 transition-colors" title="Nuevo Registro"><Icons.Plus size={18} /></button>;
+                    if (activeSubTab === 'correspondencia') return <button className="p-1.5 bg-accent text-white rounded-full hover:bg-accent/90 transition-colors" title="Nueva Correspondencia"><Icons.Plus size={18} /></button>;
+                    if (activeSubTab === 'occmdc') return <button className="p-1.5 bg-accent text-white rounded-full hover:bg-accent/90 transition-colors" title="Nueva OCC/MDC"><Icons.Plus size={18} /></button>;
+                }
+                if (activeTab === 'estado_pago') return <button className="p-1.5 bg-accent text-white rounded-full hover:bg-accent/90 transition-colors" title="Generar EP"><Icons.FileText size={18} /></button>;
+                if (activeTab === 'control_avance') return <button className="p-1.5 bg-accent text-white rounded-full hover:bg-accent/90 transition-colors" title="Exportar Reporte"><Icons.Download size={18} /></button>;
+                return null;
+            };
+
+            return (
+                <div className="flex flex-col h-full">
+                    <div className="bg-white border-b border-gray-200 flex items-center px-6 h-12 shrink-0">
+                        <h2 className="text-lg font-bold text-gray-800 mr-8">INGRESOS</h2>
+                        <div className="flex space-x-4 h-full">
+                            {['gestor', 'estado_pago', 'control_avance'].map(tab => (
+                                <button key={tab} onClick={() => handleTabChange(tab)} className={`tab-button capitalize ${activeTab === tab ? 'active' : ''}`}>{tab.replace('_', ' ')}</button>
+                            ))}
+                        </div>
+                    </div>
+                    <div className="bg-gray-100 border-b border-gray-300 flex items-center px-6 h-10 shrink-0 justify-between">
+                        <div className="flex space-x-6 h-full">
+                            {activeTab === 'gestor' && ['gestor', 'registros', 'correspondencia', 'occmdc'].map(sub => (
+                                <button key={sub} onClick={() => setActiveSubTab(sub)} className={`text-sm font-medium h-full border-b-2 transition-colors capitalize ${activeSubTab === sub ? 'border-accent text-accent' : 'border-transparent text-gray-500 hover:text-gray-700'}`}>
+                                    {sub === 'occmdc' ? 'OCC / MDC' : sub}
+                                </button>
+                            ))}
+                        </div>
+                        <div className="flex items-center space-x-2">{renderActionButtons()}</div>
+                    </div>
+                    <div className="flex-1 overflow-auto bg-gray-50">{renderContent()}</div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // 4. CONFIGURACIÓN Y SUB-MÓDULOS
+        // ==========================================
+
+        const ProjectDetailModal = ({ isOpen, onClose, project }) => {
+            if (!isOpen || !project) return null;
+
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4" onClick={onClose}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                        <div className="p-6 border-b border-gray-200 flex justify-between items-start">
+                            <div>
+                                <h3 className="text-lg font-bold text-gray-900">Detalle de Proyecto</h3>
+                                <p className="text-sm text-gray-500">{project.pep} - {project.nombre}</p>
+                            </div>
+                            <button onClick={onClose} className="text-gray-400 hover:text-gray-500"><Icons.X size={24} /></button>
+                        </div>
+                        <div className="p-6 overflow-y-auto">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                                {Object.entries(project).map(([key, value]) => {
+                                    return (
+                                        <div key={key} className="bg-gray-50 p-3 rounded border border-gray-200 break-all">
+                                            <span className="block text-xs font-semibold text-gray-500 uppercase mb-1">{key}</span>
+                                            <span className="block text-gray-900">{value !== null && value !== undefined ? value.toString() : '-'}</span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const FilterPopup = ({ isOpen, onClose, columns, data, onApply, initialFilters }) => {
+            const [tempFilters, setTempFilters] = useState(initialFilters || {});
+            const [openDropdown, setOpenDropdown] = useState(null); 
+
+            useEffect(() => {
+                if (isOpen) {
+                    setTempFilters(initialFilters || {});
+                    setOpenDropdown(null);
+                }
+            }, [isOpen, initialFilters]);
+
+            if (!isOpen) return null;
+
+            const getCascadedUniqueValues = (col) => {
+                const filteredData = data.filter(item => {
+                    return Object.entries(tempFilters).every(([filterKey, filterValue]) => {
+                        if (filterKey === col) return true;
+                        if (!filterValue || (Array.isArray(filterValue) && filterValue.length === 0)) return true;
+                        if (Array.isArray(filterValue)) {
+                            return filterValue.some(val => String(item[filterKey]) === String(val));
+                        }
+                        return String(item[filterKey]) === String(filterValue);
+                    });
+                });
+
+                const values = filteredData.map(item => item[col]).filter(val => val !== null && val !== undefined && val !== '');
+                return [...new Set(values)].sort();
+            };
+
+            const toggleFilterValue = (col, value) => {
+                setTempFilters(prev => {
+                    const currentValues = prev[col] || [];
+                    const newValues = currentValues.includes(value)
+                        ? currentValues.filter(v => v !== value)
+                        : [...currentValues, value];
+                    
+                    const newFilters = { ...prev };
+                    if (newValues.length === 0) delete newFilters[col];
+                    else newFilters[col] = newValues;
+                    
+                    return newFilters;
+                });
+            };
+
+            const handleToggleDropdown = (col) => {
+                setOpenDropdown(prev => prev === col ? null : col);
+            }
+
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4" onClick={onClose}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[85vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                        <div className="p-4 border-b border-gray-200 flex justify-between items-center bg-gray-50 rounded-t-lg">
+                            <h3 className="text-lg font-bold text-gray-800">Filtrar Resultados</h3>
+                            <button 
+                                onClick={() => { onApply(tempFilters); onClose(); }} 
+                                className="text-gray-400 hover:text-gray-600 focus:outline-none p-1"
+                                title="Aplicar filtros y cerrar"
+                            >
+                                <Icons.X size={24} />
+                            </button>
+                        </div>
+                        <div className="p-6 overflow-y-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 content-start pb-20">
+                            {columns.map(col => {
+                                const uniqueValues = getCascadedUniqueValues(col);
+                                const selectedValues = tempFilters[col] || [];
+                                const isOpen = openDropdown === col;
+                                
+                                return (
+                                    <div key={col} className="relative">
+                                        <label className="block text-xs font-bold text-gray-700 uppercase mb-1">{col}</label>
+                                        
+                                        <button 
+                                            onClick={() => handleToggleDropdown(col)}
+                                            className="w-full bg-white border border-gray-300 rounded-md px-3 py-2 text-left text-sm flex justify-between items-center focus:outline-none focus:ring-1 focus:ring-accent focus:border-accent"
+                                        >
+                                            <span className="truncate mr-2">
+                                                {selectedValues.length === 0 
+                                                    ? "Todos" 
+                                                    : `${selectedValues.length} seleccionado${selectedValues.length !== 1 ? 's' : ''}`}
+                                            </span>
+                                            <Icons.ChevronDown size={16} className={`text-gray-500 transition-transform ${isOpen ? 'transform rotate-180' : ''}`} />
+                                        </button>
+
+                                        {isOpen && (
+                                            <div className="absolute z-50 mt-1 w-full bg-white shadow-lg max-h-60 rounded-md py-1 text-base ring-1 ring-black ring-opacity-5 overflow-auto sm:text-sm border border-gray-200">
+                                                {uniqueValues.length === 0 ? (
+                                                    <div className="px-4 py-2 text-gray-500 italic">Sin opciones</div>
+                                                ) : (
+                                                    uniqueValues.map((val, idx) => (
+                                                        <label key={idx} className="flex items-center px-4 py-2 hover:bg-gray-100 cursor-pointer">
+                                                            <input 
+                                                                type="checkbox" 
+                                                                className="h-4 w-4 text-accent border-gray-300 rounded focus:ring-accent mr-3"
+                                                                checked={selectedValues.includes(val)}
+                                                                onChange={() => toggleFilterValue(col, val)}
+                                                            />
+                                                            <span className="text-gray-900 block truncate">{val.toString()}</span>
+                                                        </label>
+                                                    ))
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const FilterChips = ({ filters, onRemoveFilter, onClearAll }) => {
+            const colors = [
+                { bg: 'bg-blue-100', text: 'text-blue-800', border: 'border-blue-200', icon: 'text-blue-400 hover:text-blue-600' },
+                { bg: 'bg-green-100', text: 'text-green-800', border: 'border-green-200', icon: 'text-green-400 hover:text-green-600' },
+                { bg: 'bg-purple-100', text: 'text-purple-800', border: 'border-purple-200', icon: 'text-purple-400 hover:text-purple-600' },
+                { bg: 'bg-yellow-100', text: 'text-yellow-800', border: 'border-yellow-200', icon: 'text-yellow-400 hover:text-yellow-600' },
+                { bg: 'bg-pink-100', text: 'text-pink-800', border: 'border-pink-200', icon: 'text-pink-400 hover:text-pink-600' },
+                { bg: 'bg-indigo-100', text: 'text-indigo-800', border: 'border-indigo-200', icon: 'text-indigo-400 hover:text-indigo-600' },
+                { bg: 'bg-red-100', text: 'text-red-800', border: 'border-red-200', icon: 'text-red-400 hover:text-red-600' },
+                { bg: 'bg-teal-100', text: 'text-teal-800', border: 'border-teal-200', icon: 'text-teal-400 hover:text-teal-600' },
+            ];
+
+            const getColorForColumn = (colName) => {
+                let hash = 0;
+                for (let i = 0; i < colName.length; i++) {
+                    hash = colName.charCodeAt(i) + ((hash << 5) - hash);
+                }
+                const index = Math.abs(hash) % colors.length;
+                return colors[index];
+            };
+
+            const entries = Object.entries(filters);
+            if (entries.length === 0) return null;
+
+            return (
+                <div className="flex flex-wrap items-center gap-2 mb-2">
+                    {entries.map(([key, values]) => {
+                        const color = getColorForColumn(key);
+                        const valuesArray = Array.isArray(values) ? values : [values];
+
+                        return valuesArray.map((val, idx) => (
+                            <span 
+                                key={`${key}-${val}-${idx}`} 
+                                className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${color.bg} ${color.text} ${color.border}`}
+                            >
+                                {idx === 0 && <span className="font-bold mr-1">{key}:</span>}
+                                {val}
+                                <button 
+                                    onClick={(e) => { e.stopPropagation(); onRemoveFilter(key, val); }}
+                                    className={`ml-1.5 inline-flex items-center justify-center w-4 h-4 rounded-full focus:outline-none ${color.icon}`}
+                                >
+                                    <Icons.X size={12} />
+                                </button>
+                            </span>
+                        ));
+                    })}
+                    
+                    <button 
+                        onClick={onClearAll}
+                        className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 hover:bg-gray-200 hover:text-gray-800 cursor-pointer transition-colors border border-gray-300"
+                    >
+                        Quitar filtros <Icons.X size={12} className="ml-1" />
+                    </button>
+                </div>
+            );
+        };
+
+        const ProyectosView = ({ projects, activeFilters, onRemoveFilter, onClearAll }) => {
+            const [currentPage, setCurrentPage] = useState(1);
+            const [activeMenuIndex, setActiveMenuIndex] = useState(null);
+            const [selectedProject, setSelectedProject] = useState(null);
+            const itemsPerPage = 8;
+
+            const totalPages = Math.ceil(projects.length / itemsPerPage);
+            
+            const currentProjects = useMemo(() => {
+                const indexOfLastItem = currentPage * itemsPerPage;
+                const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+                return projects.slice(indexOfFirstItem, indexOfLastItem);
+            }, [projects, currentPage]);
+
+            useEffect(() => {
+                setCurrentPage(1); 
+            }, [projects.length]); 
+
+            return (
+                <div className="flex flex-col h-full">
+                    {Object.keys(activeFilters).length > 0 && (
+                        <div className="px-6 pt-4 pb-0">
+                             <FilterChips filters={activeFilters} onRemoveFilter={onRemoveFilter} onClearAll={onClearAll} />
+                        </div>
+                    )}
+                    <div className="p-6 pt-2 flex-1 overflow-hidden flex flex-col">
+                        {projects.length === 0 ? (
+                            <div className="text-gray-500 text-center mt-10">No se encontraron proyectos con los filtros seleccionados.</div>
+                        ) : (
+                            <div className="bg-white rounded-lg shadow flex flex-col h-full overflow-hidden">
+                                <div className="overflow-x-auto">
+                                    <table className="min-w-full divide-y divide-gray-200">
+                                        <thead className="bg-gray-50">
+                                            <tr>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">PEP</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Proyecto</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Est. Const.</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Est. Econ.</th>
+                                                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap sticky-col-right"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="bg-white divide-y divide-gray-200">
+                                            {currentProjects.map((project, index) => (
+                                                <tr key={project.pep + index} className="hover:bg-gray-50 transition-colors">
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{project.pep}</td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{project.nombre}</td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{project["ESTADO CONSTRUCCION"] || '-'}</td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{project["ESTADO ECONOMICO"] || '-'}</td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium sticky-col-right">
+                                                        <ActionMenu 
+                                                            onView={() => setSelectedProject(project)} 
+                                                            isOpen={activeMenuIndex === index}
+                                                            onToggle={() => setActiveMenuIndex(activeMenuIndex === index ? null : index)}
+                                                            onClose={() => setActiveMenuIndex(null)}
+                                                        />
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6 mt-auto">
+                                    <div className="flex-1 flex justify-between items-center">
+                                        <p className="text-sm text-gray-700">Página <span className="font-medium">{currentPage}</span> de <span className="font-medium">{totalPages || 1}</span></p>
+                                        <div className="flex space-x-2">
+                                            <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronLeft size={16} /></button>
+                                            <button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronRight size={16} /></button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    <ProjectDetailModal isOpen={!!selectedProject} onClose={() => setSelectedProject(null)} project={selectedProject} />
+                </div>
+            );
+        };
+
+        const SistemaIngresosView = ({ projectPEP, data }) => {
+            const [currentPage, setCurrentPage] = useState(1);
+            const itemsPerPage = 8;
+
+            const filteredData = useMemo(() => {
+                if (!projectPEP || !data) return [];
+                return data.filter(item => item.PEP == projectPEP);
+            }, [data, projectPEP]);
+
+            const columns = useMemo(() => {
+                if (filteredData.length === 0) return [];
+                return Object.keys(filteredData[0]).filter(key => key !== 'PEP');
+            }, [filteredData]);
+
+            const totalPages = Math.ceil(filteredData.length / itemsPerPage);
+            const currentItems = useMemo(() => {
+                const indexOfLastItem = currentPage * itemsPerPage;
+                const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+                return filteredData.slice(indexOfFirstItem, indexOfLastItem);
+            }, [filteredData, currentPage]);
+
+            useEffect(() => {
+                if (currentPage > totalPages && totalPages > 0) setCurrentPage(totalPages);
+                else if (currentPage === 0 && totalPages > 0) setCurrentPage(1);
+            }, [filteredData.length, totalPages, currentPage]);
+
+            if (!projectPEP) {
+                return (
+                    <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-md shadow-sm flex mb-6">
+                        <div className="flex-shrink-0"><Icons.Alert className="h-5 w-5 text-yellow-400" /></div>
+                        <div className="ml-3"><p className="text-sm text-yellow-700">Debes seleccionar un proyecto en la barra superior para ver su configuración de sistema.</p></div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="p-6">
+                    <div className="bg-white rounded-lg shadow flex flex-col h-full overflow-hidden">
+                        <div className="overflow-x-auto">
+                            <table className="min-w-full divide-y divide-gray-200 text-sm">
+                                <thead className="bg-gray-50">
+                                    <tr>
+                                        {columns.map(col => (
+                                            <th key={col} className="px-6 py-3 text-left font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">{col}</th>
+                                        ))}
+                                    </tr>
+                                </thead>
+                                <tbody className="bg-white divide-y divide-gray-200">
+                                    {currentItems.map((item, idx) => (
+                                        <tr key={idx} className="hover:bg-gray-50 transition-colors">
+                                            {columns.map(col => (
+                                                <td key={col} className="px-6 py-4 whitespace-nowrap text-gray-900">
+                                                    {item[col] !== null && item[col] !== undefined ? item[col].toString() : '-'}
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6">
+                            <div className="flex-1 flex justify-between items-center">
+                                <p className="text-sm text-gray-700">Página <span className="font-medium">{currentPage}</span> de <span className="font-medium">{totalPages || 1}</span></p>
+                                <div className="flex space-x-2">
+                                    <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronLeft size={16} /></button>
+                                    <button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronRight size={16} /></button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // MODIFICACIÓN: (Punto 2)
+        // Se define el componente UserDetailModal que faltaba y causaba el error
+        // al intentar renderizarse dentro de UsuariosView.
+        const UserDetailModal = ({ isOpen, onClose, user }) => {
+            if (!isOpen || !user) return null;
+
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4" onClick={onClose}>
+                    <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+                        <div className="p-6 border-b border-gray-200 flex justify-between items-start">
+                            <div>
+                                <h3 className="text-lg font-bold text-gray-900">Detalle de Usuario</h3>
+                                <p className="text-sm text-gray-500">{user.NOMBRE}</p>
+                            </div>
+                            <button onClick={onClose} className="text-gray-400 hover:text-gray-500"><Icons.X size={24} /></button>
+                        </div>
+                        <div className="p-6 overflow-y-auto">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                                {Object.entries(user).map(([key, value]) => (
+                                    <div key={key} className="bg-gray-50 p-3 rounded border border-gray-200 break-all">
+                                        <span className="block text-xs font-semibold text-gray-500 uppercase mb-1">{key}</span>
+                                        <span className="block text-gray-900">{value !== null && value !== undefined ? value.toString() : '-'}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const UsuariosView = ({ rawUsersData, activeFilters, onRemoveFilter, onClearAll }) => {
+            const [selectedUser, setSelectedUser] = useState(null);
+            const [activeMenuIndex, setActiveMenuIndex] = useState(null);
+            
+            const [currentPage, setCurrentPage] = useState(1);
+            const itemsPerPage = 8;
+
+            const uniqueUsers = useMemo(() => {
+                if (!rawUsersData || rawUsersData.length === 0) return [];
+                const map = new Map();
+                rawUsersData.forEach(item => { if (!map.has(item.CORREO)) map.set(item.CORREO, item); });
+                return Array.from(map.values());
+            }, [rawUsersData]);
+
+            const totalPages = Math.ceil(uniqueUsers.length / itemsPerPage);
+            const paginatedUsers = useMemo(() => {
+                const indexOfLastItem = currentPage * itemsPerPage;
+                const indexOfFirstItem = indexOfLastItem - itemsPerPage;
+                return uniqueUsers.slice(indexOfFirstItem, indexOfLastItem);
+            }, [uniqueUsers, currentPage]);
+
+            useEffect(() => {
+                setCurrentPage(1);
+                setActiveMenuIndex(null);
+            }, [uniqueUsers.length]);
+
+            if (rawUsersData === null) {
+                 return (
+                    <div className="bg-yellow-50 border-l-4 border-yellow-400 p-4 rounded-md shadow-sm flex mb-6">
+                        <div className="flex-shrink-0"><Icons.Alert className="h-5 w-5 text-yellow-400" /></div>
+                        <div className="ml-3"><p className="text-sm text-yellow-700">Debes seleccionar un proyecto en la barra superior para su configuración de usuarios.</p></div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="flex flex-col h-full">
+                    {Object.keys(activeFilters).length > 0 && (
+                        <div className="px-6 pt-4 pb-0">
+                             <FilterChips filters={activeFilters} onRemoveFilter={onRemoveFilter} onClearAll={onClearAll} />
+                        </div>
+                    )}
+                    <div className="p-6 pt-2 flex-1 overflow-hidden flex flex-col">
+                        {uniqueUsers.length === 0 ? (
+                            <div className="text-gray-500 text-center mt-10">No se encontraron usuarios.</div>
+                        ) : (
+                            <div className="bg-white rounded-lg shadow flex flex-col h-full overflow-hidden">
+                                <div className="overflow-x-auto">
+                                    <table className="min-w-full divide-y divide-gray-200">
+                                        <thead className="bg-gray-50">
+                                            <tr>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Nombre</th>
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap">Correo</th>
+                                                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider whitespace-nowrap sticky-col-right"></th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="bg-white divide-y divide-gray-200">
+                                            {paginatedUsers.map((user, index) => (
+                                                <tr key={index} className="hover:bg-gray-50 transition-colors">
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{user.NOMBRE}</td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{user.CORREO}</td>
+                                                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium sticky-col-right">
+                                                        <ActionMenu 
+                                                            onView={() => setSelectedUser(user)} 
+                                                            isOpen={activeMenuIndex === index}
+                                                            onToggle={() => setActiveMenuIndex(activeMenuIndex === index ? null : index)}
+                                                            onClose={() => setActiveMenuIndex(null)}
+                                                        />
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <div className="bg-white px-4 py-3 flex items-center justify-between border-t border-gray-200 sm:px-6 mt-auto">
+                                    <div className="flex-1 flex justify-between items-center">
+                                        <p className="text-sm text-gray-700">Página <span className="font-medium">{currentPage}</span> de <span className="font-medium">{totalPages || 1}</span></p>
+                                        <div className="flex space-x-2">
+                                            <button onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronLeft size={16} /></button>
+                                            <button onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))} disabled={currentPage === totalPages} className="p-2 border rounded hover:bg-gray-50 disabled:opacity-50"><Icons.ChevronRight size={16} /></button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                    {/* Aquí se usaba el componente UserDetailModal, el cual ahora está definido arriba. */}
+                    <UserDetailModal isOpen={!!selectedUser} onClose={() => setSelectedUser(null)} user={selectedUser} rawUsersData={rawUsersData} />
+                </div>
+            );
+        };
+
+        const AlmacenamientoView = ({ onImportData }) => {
+            const fileInputRef = useRef(null);
+
+            const handleFileChange = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    try {
+                        const jsonData = JSON.parse(event.target.result);
+
+                        const projectsRaw = jsonData.DM_PROYECTOS || [];
+                        const usersRaw = jsonData.DM_USUARIOS || [];
+                        const appsRaw = jsonData.DM_APPS || [];
+                        const cuentasRaw = jsonData.DM_CUENTAS_EDC || []; 
+                        const ingresoRaw = jsonData.DM_INGRESO || [];
+
+                        if (projectsRaw.length === 0 && usersRaw.length === 0) {
+                             if (Array.isArray(jsonData)) {
+                                 onImportData(jsonData, [], [], [], []); 
+                                 alert("Importación de formato antiguo. Se recomienda usar el nuevo formato.");
+                                 return;
+                             }
+                            alert("El JSON no contiene 'DM_PROYECTOS' ni 'DM_USUARIOS'.");
+                            return;
+                        }
+
+                        const mappedProjects = projectsRaw.map(item => ({
+                            ...item,
+                            pep: item["PEP"],
+                            nombre: item["PROYECTO"] || item["NOMBRE PROYECTO CLIENTE"],
+                            sociedad: item["CODIGO SOCIEDAD"],
+                            anio: item["AÑO"]
+                        }));
+
+                        const mappedApps = appsRaw.map(app => ({
+                            position: app.POSICION,
+                            name: app.APP,
+                            url: app["URL APP"],
+                            icon: app["URL IMAGEN"]
+                        }));
+
+                        onImportData(mappedProjects, usersRaw, mappedApps, cuentasRaw, ingresoRaw);
+                        alert(`Importación exitosa:\n- ${mappedProjects.length} Proyectos Totales (Base Completa)\n- ${usersRaw.length} Registros de Usuarios\n- ${mappedApps.length} Aplicaciones\n- ${cuentasRaw.length} Cuentas EDC\n- ${ingresoRaw.length} Registros Config. Sistema`);
+
+                    } catch (error) {
+                        console.error(error);
+                        alert("Error al procesar el archivo JSON.");
+                    }
+                };
+                reader.readAsText(file);
+                e.target.value = null;
+            };
+
+            const handleReset = () => {
+                if(confirm('¿Borrar base de datos local?')) {
+                    localStorage.removeItem('edc_projects');
+                    localStorage.removeItem('edc_users');
+                    localStorage.removeItem('edc_apps');
+                    localStorage.removeItem('edc_cuentas');
+                    localStorage.removeItem('edc_ingreso');
+                    window.location.reload();
+                }
+            };
+
+            return (
+                <div className="p-6 space-y-8">
+                    <div className="bg-white p-6 rounded-lg shadow border border-gray-200 max-w-2xl">
+                        <h3 className="text-lg font-bold mb-4 flex items-center text-gray-800"><Icons.Database size={24} className="mr-2"/>Base de Datos Maestra</h3>
+                        <p className="text-sm text-gray-600 mb-4">Seleccione el archivo JSON (con DM_PROYECTOS, DM_USUARIOS, DM_APPS, DM_CUENTAS_EDC y DM_INGRESO) para sincronizar.</p>
+                        <input type="file" ref={fileInputRef} onChange={handleFileChange} accept=".json" className="hidden" />
+                        <button onClick={() => fileInputRef.current.click()} className="px-4 py-2 bg-accent text-white rounded-md hover:bg-accent/90 flex items-center shadow-sm">
+                            <Icons.Upload size={16} className="mr-2"/> Cargar JSON
+                        </button>
+                    </div>
+                    <div className="bg-white p-6 rounded-lg shadow border border-gray-200 max-w-2xl">
+                        <h3 className="text-lg font-bold mb-4 flex items-center text-gray-800"><Icons.Save size={24} className="mr-2"/>Almacenamiento Local</h3>
+                        <div className="border-t border-gray-100 pt-4">
+                            <button onClick={handleReset} className="px-4 py-2 bg-red-50 text-red-700 border border-red-200 rounded-md hover:bg-red-100 flex items-center">
+                                <Icons.Trash size={16} className="mr-2"/> Limpiar Datos Locales
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const ConfiguracionView = ({ projects, users, deleteProject, importData, ingresoData, selectedProjectPEP, activeUser }) => {
+            const [activeTab, setActiveTab] = useState('proyectos');
+            const [sistemaSubTab, setSistemaSubTab] = useState('ingresos');
+            
+            const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
+            const [projectFilters, setProjectFilters] = useState({});
+            const [userFilters, setUserFilters] = useState({});
+
+            const filteredProjects = useMemo(() => {
+                return projects.filter(item => {
+                    return Object.entries(projectFilters).every(([key, value]) => {
+                        if (!value || (Array.isArray(value) && value.length === 0)) return true;
+                        
+                        if (Array.isArray(value)) {
+                            return value.some(val => String(item[key]) === String(val));
+                        }
+                        return String(item[key]) === String(value);
+                    });
+                });
+            }, [projects, projectFilters]);
+
+            const baseFilteredUsers = useMemo(() => {
+                const userPEPs = users.filter(u => u.CORREO === activeUser.email).map(u => u.PEP);
+                const hasGlobalAccess = userPEPs.includes("TODOS");
+
+                if (!hasGlobalAccess) {
+                    if (!selectedProjectPEP) return null; 
+                    return users.filter(u => u.PEP === selectedProjectPEP);
+                } else {
+                    if (selectedProjectPEP === "TODOS") return users;
+                    if (selectedProjectPEP) return users.filter(u => u.PEP === selectedProjectPEP);
+                     return null; 
+                }
+            }, [users, activeUser, selectedProjectPEP]);
+
+            const filteredUsers = useMemo(() => {
+                if (baseFilteredUsers === null) return null;
+                return baseFilteredUsers.filter(item => {
+                    return Object.entries(userFilters).every(([key, value]) => {
+                        if (!value || (Array.isArray(value) && value.length === 0)) return true;
+                        
+                        if (Array.isArray(value)) {
+                            return value.some(val => String(item[key]) === String(val));
+                        }
+                        return String(item[key]) === String(value);
+                    });
+                });
+            }, [baseFilteredUsers, userFilters]);
+
+            const activeFilters = activeTab === 'proyectos' ? projectFilters : (activeTab === 'usuarios' ? userFilters : {});
+            
+            const handleApplyFilters = (newFilters) => {
+                if (activeTab === 'proyectos') setProjectFilters(newFilters);
+                if (activeTab === 'usuarios') setUserFilters(newFilters);
+            };
+
+            const handleRemoveFilter = (key, valueToRemove) => {
+                const currentFilters = activeTab === 'proyectos' ? projectFilters : userFilters;
+                const newFilters = { ...currentFilters };
+                
+                const currentValue = newFilters[key];
+                
+                if (Array.isArray(currentValue)) {
+                    const newValue = currentValue.filter(v => v !== valueToRemove);
+                    if (newValue.length === 0) delete newFilters[key];
+                    else newFilters[key] = newValue;
+                } else {
+                    delete newFilters[key]; 
+                }
+
+                handleApplyFilters(newFilters);
+            };
+
+            const handleClearFilters = () => handleApplyFilters({});
+
+            const getColumns = () => {
+                if (activeTab === 'proyectos' && projects.length > 0) return Object.keys(projects[0]);
+                if (activeTab === 'usuarios' && users.length > 0) return Object.keys(users[0]);
+                return [];
+            };
+
+            const getDataForFilter = () => {
+                if (activeTab === 'proyectos') return projects;
+                if (activeTab === 'usuarios') return baseFilteredUsers || []; 
+                return [];
+            }
+
+            const renderContent = () => {
+                switch (activeTab) {
+                    case 'proyectos': 
+                        return <ProyectosView 
+                            projects={filteredProjects} 
+                            activeFilters={projectFilters}
+                            onRemoveFilter={handleRemoveFilter}
+                            onClearAll={handleClearFilters}
+                        />;
+                    case 'usuarios': 
+                        return <UsuariosView 
+                            rawUsersData={filteredUsers} 
+                            activeFilters={userFilters}
+                            onRemoveFilter={handleRemoveFilter}
+                            onClearAll={handleClearFilters}
+                        />;
+                    case 'sistema':
+                        if (sistemaSubTab === 'ingresos') {
+                            return (
+                                <div className="h-full">
+                                    <SistemaIngresosView projectPEP={selectedProjectPEP} data={ingresoData} />
+                                </div>
+                            );
+                        }
+                        return null;
+                    case 'almacenamiento': 
+                        return <AlmacenamientoView onImportData={importData} />;
+                    default: return null;
+                }
+            };
+
+            const showFilterAction = activeTab === 'proyectos' || (activeTab === 'usuarios' && baseFilteredUsers !== null);
+
+            return (
+                <div className="flex flex-col h-full">
+                    <div className="bg-white border-b border-gray-200 flex items-center px-6 h-12 shrink-0">
+                        <h2 className="text-lg font-bold text-gray-800 mr-8">CONFIGURACIÓN</h2>
+                        <div className="flex space-x-4 h-full">
+                            {['proyectos', 'usuarios', 'sistema', 'almacenamiento'].map(tab => (
+                                <button key={tab} onClick={() => setActiveTab(tab)} className={`tab-button capitalize ${activeTab === tab ? 'active' : ''}`}>{tab}</button>
+                            ))}
+                        </div>
+                    </div>
+                    
+                    <div className="bg-gray-100 border-b border-gray-300 flex items-center px-6 h-10 shrink-0 justify-between">
+                         <div className="flex space-x-6 h-full items-center">
+                            {activeTab === 'sistema' && (
+                                <button 
+                                    onClick={() => setSistemaSubTab('ingresos')} 
+                                    className={`text-sm font-medium h-full border-b-2 transition-colors capitalize ${sistemaSubTab === 'ingresos' ? 'border-accent text-accent' : 'border-transparent text-gray-500 hover:text-gray-700'}`}
+                                >
+                                    Ingresos
+                                </button>
+                            )}
+                         </div>
+                         <div className="flex items-center space-x-2">
+                            {showFilterAction && (
+                                <button 
+                                    onClick={() => setIsFilterModalOpen(true)}
+                                    className="p-2 bg-accent text-white rounded-full shadow-md hover:bg-accent/90 transition-colors focus:outline-none"
+                                    title="Filtrar"
+                                >
+                                    <Icons.Filter size={16} />
+                                </button>
+                            )}
+                         </div>
+                    </div>
+
+                    <div className="flex-1 overflow-auto bg-gray-50">{renderContent()}</div>
+                    
+                    <FilterPopup 
+                        isOpen={isFilterModalOpen} 
+                        onClose={() => setIsFilterModalOpen(false)}
+                        columns={getColumns()}
+                        data={getDataForFilter()}
+                        onApply={handleApplyFilters}
+                        initialFilters={activeFilters}
+                    />
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [isSidebarCollapsed, setSidebarCollapsed] = useState(true);
+            const [isHoveringSidebar, setIsHoveringSidebar] = useState(false);
+            const [activeView, setActiveView] = useState('inicio');
+            const [isUserPopupOpen, setUserPopupOpen] = useState(false);
+            const [selectedProjectPEP, setSelectedProjectPEP] = useState('');
+
+            // Hooks optimizados
+            const [projects, setProjects] = useLocalStorage('edc_projects', []);
+            const [users, setUsers] = useLocalStorage('edc_users', []);
+            const [apps, setApps] = useLocalStorage('edc_apps', []);
+            const [cuentas, setCuentas] = useLocalStorage('edc_cuentas', []); 
+            const [ingresoData, setIngresoData] = useLocalStorage('edc_ingreso', []);
+            
+            // Lógica de Usuario Activo Persistente
+            const [activeUserEmail, setActiveUserEmail] = useLocalStorage('edc_active_user_email', '');
+
+            useEffect(() => {
+                let timeout;
+                if (!isSidebarCollapsed && !isHoveringSidebar) timeout = setTimeout(() => setSidebarCollapsed(true), 2000);
+                return () => clearTimeout(timeout);
+            }, [isSidebarCollapsed, isHoveringSidebar]);
+
+            const deleteProject = useCallback((index) => setProjects(prev => prev.filter((_, i) => i !== index)), [setProjects]);
+            
+            const importData = useCallback((newProjects, newUsers, newApps, newCuentas, newIngreso) => { 
+                setProjects(newProjects); 
+                setUsers(newUsers); 
+                if(newApps) setApps(newApps);
+                if(newCuentas) setCuentas(newCuentas);
+                if(newIngreso) setIngresoData(newIngreso);
+            }, [setProjects, setUsers, setApps, setCuentas, setIngresoData]);
+
+            // Cálculo dinámico del usuario activo
+            const activeUser = useMemo(() => {
+                if (users.length === 0) return { name: "Invitado", email: "", role: "", position: "" };
+                
+                // Buscar por el email persistido
+                const found = users.find(u => u.CORREO === activeUserEmail);
+                if (found) return { name: found.NOMBRE, email: found.CORREO, role: found["ROL EDC"], position: "" };
+
+                // Fallback: primer usuario de la lista si no hay selección
+                const u = users[0];
+                return { name: u.NOMBRE, email: u.CORREO, role: u["ROL EDC"], position: "" };
+            }, [users, activeUserEmail]);
+
+            const accessibleProjects = useMemo(() => {
+                if (!activeUser.email || users.length === 0) return [];
+                const userPEPs = users.filter(u => u.CORREO === activeUser.email).map(u => u.PEP);
+                
+                if (userPEPs.includes("TODOS")) {
+                    return projects;
+                }
+
+                return projects.filter(p => userPEPs.includes(p.pep));
+            }, [projects, users, activeUser]);
+
+            const canSeeAllProjects = useMemo(() => {
+                 if (!activeUser.email || users.length === 0) return false;
+                 return users.filter(u => u.CORREO === activeUser.email).map(u => u.PEP).includes("TODOS");
+            }, [users, activeUser]);
+
+            useEffect(() => {
+                // Si el usuario cambia y el proyecto seleccionado ya no es accesible (y no es TODOS), resetear.
+                // Si es TODOS, solo resetear si el usuario no tiene permiso global.
+                if (selectedProjectPEP) {
+                     if (selectedProjectPEP === "TODOS" && !canSeeAllProjects) {
+                         setSelectedProjectPEP('');
+                     } else if (selectedProjectPEP !== "TODOS" && !accessibleProjects.some(p => p.pep === selectedProjectPEP)) {
+                         setSelectedProjectPEP('');
+                     }
+                }
+            }, [selectedProjectPEP, accessibleProjects, canSeeAllProjects]);
+
+            return (
+                <div className="flex h-screen bg-gray-100 overflow-hidden font-sans">
+                    <Sidebar
+                        isCollapsed={isSidebarCollapsed}
+                        toggleSidebar={() => setSidebarCollapsed(!isSidebarCollapsed)}
+                        activeView={activeView}
+                        setActiveView={setActiveView}
+                        onMouseEnter={() => setIsHoveringSidebar(true)}
+                        onMouseLeave={() => setIsHoveringSidebar(false)}
+                    />
+                    <div className="flex-1 flex flex-col min-w-0">
+                        <Header 
+                            user={activeUser}
+                            isUserPopupOpen={isUserPopupOpen}
+                            setUserPopupOpen={setUserPopupOpen}
+                            setActiveView={setActiveView}
+                            projects={accessibleProjects}
+                            selectedProjectPEP={selectedProjectPEP}
+                            onProjectChange={setSelectedProjectPEP}
+                            apps={apps}
+                            allUsers={users}
+                            onSwitchUser={setActiveUserEmail}
+                            canSeeAllProjects={canSeeAllProjects}
+                        />
+                        {activeView === 'inicio' && <InicioView />}
+                        {activeView === 'estructura' && <EstructuraPyCView cuentas={cuentas} />}
+                        {activeView === 'ingresos' && <IngresosView />}
+                        {activeView === 'configuracion' && 
+                            <ConfiguracionView 
+                                projects={projects}
+                                users={users}
+                                deleteProject={deleteProject}
+                                importData={importData}
+                                ingresoData={ingresoData}
+                                selectedProjectPEP={selectedProjectPEP}
+                                activeUser={activeUser}
+                            />
+                        }
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
